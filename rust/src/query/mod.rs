@@ -132,12 +132,19 @@ impl QueryEngine {
         // (Cadence, 2026-11-15: a user's own cards, other tune sources) after
         // them, by string — upstream's `parse::<i32>().unwrap()` panicked on one.
         // An index of numeric ids sorts exactly as before (a stable sort either way).
+        // Since 2026-12-06 Cadence prefixes every id with its index
+        // ("thesession:12345"): the number is read after the first colon, so
+        // TheSession's settings keep their order — the first is the tune's
+        // main setting.
+        fn numeric_part(id: &str) -> Option<i64> {
+            id.split_once(':').map_or(id, |(_, rest)| rest).parse::<i64>().ok()
+        }
         for (_, setting_ids) in setting_ids_by_tune_id.iter_mut() {
-            setting_ids.sort_by(|a, b| match (a.parse::<i64>(), b.parse::<i64>()) {
-                (Ok(x), Ok(y)) => x.cmp(&y),
-                (Ok(_), Err(_)) => std::cmp::Ordering::Less,
-                (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
-                (Err(_), Err(_)) => a.cmp(b),
+            setting_ids.sort_by(|a, b| match (numeric_part(a), numeric_part(b)) {
+                (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.cmp(b)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => a.cmp(b),
             });
         }
 
@@ -314,7 +321,11 @@ impl QueryEngine {
                         setting: setting.clone(),
                         score: *score,
                         transpose: *r,
-                        display_name: tune_index.aliases.get(&setting.tune_id).unwrap()[0].clone(),
+                        // Empty when the tune has no name (Cadence, 2026-12-06: an
+                        // index from elsewhere may give none) — upstream's
+                        // `.unwrap()[0]` panicked on it.
+                        display_name: tune_index.aliases.get(&setting.tune_id)
+                            .and_then(|names| names.first()).cloned().unwrap_or_default(),
                         other_keys: Vec::new(),
                     });
 
@@ -424,6 +435,8 @@ impl QueryEngine {
             .collect())
     }
 
+    /// A tune's names; none for a tune without (Cadence, 2026-12-06 — upstream
+    /// panicked on it).
     pub fn aliases_from_tune_id(&self, tune_id: TuneID) -> Result<Vec<String>, QueryError> {
         Ok(self
             .tune_index
@@ -431,9 +444,8 @@ impl QueryEngine {
             .unwrap()
             .aliases
             .get(&tune_id)
-            .ok_or(format!("missing tune ID {}", tune_id))
-            .unwrap()
-            .to_vec())
+            .map(|names| names.to_vec())
+            .unwrap_or_default())
     }
 }
 
