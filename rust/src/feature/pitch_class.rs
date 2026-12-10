@@ -367,15 +367,9 @@ pub fn features_from_magnitudes(mags: &[Vec<f32>], fft: &Radix4<f32>, interp: &I
     (features, delta)
 }
 
-/// A contour folded onto the 12 pitch classes: note n becomes the n-th symbol modulo 12,
-/// so every C is 'a', every C# 'b', … every B 'l'.
-pub fn fold_contour_string(contour: &str) -> String {
-    contour
-        .chars()
-        .filter_map(|c| ff_config::CONTOUR_TO_QUERY_CHAR.iter().position(|&q| q == c))
-        .map(|i| ff_config::CONTOUR_TO_QUERY_CHAR[i % 12])
-        .collect()
-}
+/// Moved to decode::types (2026-12-08) so the query engine builds without this module (the
+/// slim build, Cargo feature `full` off); re-exported here for existing callers.
+pub use crate::decode::types::fold_contour_string;
 
 // ── Transcription with octaves (Cadence, 2026-11-23) ──────────────────────────
 // Cadence writes a recording out as ABC (src/session/recognition/transcription.ts). The pitch

@@ -103,7 +103,7 @@ impl QueryEngine {
         }
         if let Some(index) = self.tune_index.as_mut() {
             for setting in index.settings.values_mut() {
-                setting.contour = crate::feature::pitch_class::fold_contour_string(&setting.contour);
+                setting.contour = decode::types::fold_contour_string(&setting.contour);
             }
             index.build_pitch_class_grams();
         }
@@ -154,7 +154,7 @@ impl QueryEngine {
             // a freshly loaded index is unfolded whatever the mode: fold it
             if let Some(index) = self.tune_index.as_mut() {
                 for setting in index.settings.values_mut() {
-                    setting.contour = crate::feature::pitch_class::fold_contour_string(&setting.contour);
+                    setting.contour = decode::types::fold_contour_string(&setting.contour);
                 }
                 index.build_pitch_class_grams();
             }

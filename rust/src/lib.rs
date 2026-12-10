@@ -1,15 +1,29 @@
+// Cargo feature `full` (Cadence, 2026-12-08): off, the build is the query engine alone — the
+// index search, its settings and names, contour_to_abc — which is all Cadence runs, its own
+// decoder hearing the audio. On, the whole engine as before (feature extraction, FolkFriend's
+// decoders, every audio export). See Cargo.toml.
 pub mod abc;
+#[cfg(feature = "full")]
 pub mod decode;
+/// Without `full`, of the decoders only the contour types (the query engine's, contour_to_abc's).
+#[cfg(not(feature = "full"))]
+pub mod decode {
+    pub mod types;
+}
+#[cfg(feature = "full")]
 pub mod feature;
 pub mod ff_config;
 pub mod index;
 pub mod query;
 
 use console_error_panic_hook;
+#[cfg(feature = "full")]
 use js_sys;
 use serde_json::json;
+#[cfg(feature = "full")]
 use std::convert::TryInto;
 use std::panic;
+#[cfg(feature = "full")]
 use std::slice;
 use wasm_bindgen::prelude::*;
 
@@ -23,8 +37,11 @@ extern "C" {
 
 pub struct FolkFriend {
     query_engine: query::QueryEngine,
+    #[cfg(feature = "full")]
     feature_extractor: feature::FeatureExtractor,
+    #[cfg(feature = "full")]
     feature_decoder: decode::FeatureDecoder,
+    #[cfg(feature = "full")]
     pitch_class_mode: bool,
 }
 
@@ -32,9 +49,12 @@ impl FolkFriend {
     pub fn new() -> FolkFriend {
         FolkFriend {
             query_engine: query::QueryEngine::new(),
+            #[cfg(feature = "full")]
             feature_extractor: feature::FeatureExtractor::new(ff_config::SAMPLE_RATE_DEFAULT)
                 .unwrap(),
+            #[cfg(feature = "full")]
             feature_decoder: decode::FeatureDecoder::new(ff_config::SAMPLE_RATE_DEFAULT).unwrap(),
+            #[cfg(feature = "full")]
             pitch_class_mode: false,
         }
     }
@@ -48,6 +68,7 @@ impl FolkFriend {
         self.query_engine.use_tune_index(tune_index);
     }
 
+    #[cfg(feature = "full")]
     pub fn set_sample_rate(
         &mut self,
         sample_rate: u32,
@@ -62,14 +83,17 @@ impl FolkFriend {
         Ok(())
     }
 
+    #[cfg(feature = "full")]
     pub fn feed_entire_pcm_signal(&mut self, pcm_signal: Vec<f32>) {
         self.feature_extractor.feed_signal(pcm_signal);
     }
 
+    #[cfg(feature = "full")]
     pub fn feed_single_pcm_window(&mut self, pcm_window: [f32; ff_config::SPEC_WINDOW_SIZE]) {
         self.feature_extractor.feed_window(pcm_window);
     }
 
+    #[cfg(feature = "full")]
     pub fn flush_pcm_buffer(&mut self) {
         self.feature_extractor.flush();
     }
@@ -78,10 +102,14 @@ impl FolkFriend {
     /// transcriptions become pitch-class contours and the index is folded to
     /// match, now or when loaded. One-way, per instance: an instance that also
     /// serves take_features (score following, tempo) must stay in the default mode.
+    /// Without `full`: the index folding alone.
     pub fn set_pitch_class_mode(&mut self) {
-        self.pitch_class_mode = true;
-        self.feature_extractor.pitch_class_mode = true;
-        self.feature_extractor.flush();
+        #[cfg(feature = "full")]
+        {
+            self.pitch_class_mode = true;
+            self.feature_extractor.pitch_class_mode = true;
+            self.feature_extractor.flush();
+        }
         self.query_engine.use_pitch_classes();
     }
 
@@ -91,14 +119,19 @@ impl FolkFriend {
     /// Measured: off the written pitch (a quarter-tone up) 91/96 tunes instead of 8/96; at the
     /// written pitch the same tunes and false positives, with a few more wrong names shown for
     /// a moment; about 1.5x the time of a window. Off by default.
+    /// Without `full`: the every-key search alone.
     pub fn set_any_pitch(&mut self, on: bool) {
-        self.feature_extractor.pitch_class_tuning = on;
+        #[cfg(feature = "full")]
+        {
+            self.feature_extractor.pitch_class_tuning = on;
+        }
         self.query_engine.set_any_key(on);
     }
 
     /// Transcription (Cadence, 2026-11-23): the frames kept as magnitudes since the last flush
     /// (keep_magnitudes), decoded as pitch classes, each note with its octaves' energies —
     /// FeatureDecoder::decode_class_notes. Flushes.
+    #[cfg(feature = "full")]
     pub fn transcribe_notes(&mut self) -> Result<Vec<f32>, decode::DecoderError> {
         let fe = &self.feature_extractor;
         let frames = feature::pitch_class::transcription_frames(&fe.magnitudes, &fe.fft, &fe.interp_inds);
@@ -115,6 +148,7 @@ impl FolkFriend {
         self.feature_decoder.decode_class_notes(&mut classes, &fixed)
     }
 
+    #[cfg(feature = "full")]
     fn transcribe_pitch_classes(
         &mut self,
     ) -> Result<(decode::types::ContourString, decode::ContourDebugFeatures), decode::DecoderError> {
@@ -128,6 +162,7 @@ impl FolkFriend {
             })
     }
 
+    #[cfg(feature = "full")]
     pub fn transcribe_pcm_buffer(
         &mut self,
     ) -> Result<decode::types::ContourString, decode::DecoderError> {
@@ -147,6 +182,7 @@ impl FolkFriend {
     // Debug/experimental instrumentation (2026-08-18) — never called from the
     // production `transcribe_pcm_buffer` path, purely additive. See
     // `FolkFriendWASM::transcribe_pcm_buffer_debug`.
+    #[cfg(feature = "full")]
     pub fn transcribe_pcm_buffer_debug(
         &mut self,
     ) -> Result<(decode::types::ContourString, decode::ContourDebugFeatures), decode::DecoderError>
@@ -234,25 +270,9 @@ impl FolkFriendWASM {
     // The engine is a generic detector: every default below is upstream
     // FolkFriend's behaviour, and the CALLER sets the values it has tuned
     // (Cadence: src/session/sessionConfig.ts). With no call, results are
-    // bit-identical to the unparameterised engine.
-
-    /// Tempo search range, crotchets per minute, upper bound exclusive, step 5.
-    /// Default 60 / 240.
-    pub fn set_tempo_range(&mut self, low_bpm: u32, high_bpm: u32) {
-        decode::set_tempo_range(low_bpm, high_bpm);
-    }
-
-    /// Notes weaker than `min_power` or shorter than `min_duration_frames`
-    /// frames are dropped before quantisation. Default 0.10 / 3.
-    pub fn set_note_filter(&mut self, min_power: f32, min_duration_frames: u32) {
-        decode::set_note_filter(min_power, min_duration_frames);
-    }
-
-    /// Tempo selection model: per-note score `intercept - slope * quavers`.
-    /// Default 3.0 / 0.5.
-    pub fn set_tempo_model(&mut self, intercept: f32, slope: f32) {
-        decode::set_tempo_model(intercept, slope);
-    }
+    // bit-identical to the unparameterised engine. (The decoder's own setters,
+    // set_tempo_range, set_note_filter and set_tempo_model, are in the `full`
+    // block at the end.)
 
     /// Settings re-aligned by Needleman-Wunsch after the n-gram pass.
     /// Default ff_config::QUERY_REPASS_SIZE (2000).
@@ -278,6 +298,86 @@ impl FolkFriendWASM {
     /// pitch classes ('a' = C ... 'l' = B) and its index is folded to match.
     pub fn set_pitch_class_mode(&mut self) {
         self.ff.set_pitch_class_mode();
+    }
+
+    /// Pitch-class mode: recognise a tune whatever the key and the tuning it is played in (on),
+    /// or at the index's own pitch (off, the default). See FolkFriend::set_any_pitch.
+    pub fn set_any_pitch(&mut self, on: bool) {
+        self.ff.set_any_pitch(on);
+    }
+
+    pub fn run_transcription_query(&self, contour_string: &str) -> String {
+        // TODO proper error propagation in JSON back to javascript
+        let result = self.ff.run_transcription_query(&contour_string.to_string());
+        if let Ok(mut query_result) = result {
+            // Pass back fewer results to the App than the backend is
+            //  configured to provide. Users don't have time to scroll
+            //  through a hundred results, even if we do want this sort
+            //  of granularity when assessing dataset performance.
+            query_result.truncate(20);
+            return json!(query_result).to_string();
+        } else {
+            return json!({
+                "error": "Transcription query error".to_string()
+            })
+            .to_string();
+        }
+    }
+
+    pub fn contour_to_abc(&self, contour_string: &str) -> String {
+        self.ff.contour_to_abc(&contour_string.to_string())
+    }
+
+    pub fn settings_from_tune_id(&self, tune_id: index::schema::TuneID) -> String {
+        // TODO proper error propagation in JSON back to javascript
+        let result = self.ff.settings_from_tune_id(tune_id);
+        if let Ok(settings) = result {
+            return json!(settings).to_string();
+        } else {
+            json!({
+                "error": "Setting ID query error".to_string()
+            })
+            .to_string()
+        }
+    }
+
+    pub fn aliases_from_tune_id(&self, tune_id: index::schema::TuneID) -> String {
+        // TODO proper error propagation in JSON back to javascript
+        let result = self.ff.aliases_from_tune_id(tune_id);
+        if let Ok(aliases) = result {
+            return json!(aliases).to_string();
+        } else {
+            json!({
+                "error": "Aliases from tune ID query error".to_string()
+            })
+            .to_string()
+        }
+    }
+}
+
+// The whole engine (Cargo feature `full`, off in the build Cadence vendors since 2026-12-08:
+// the app runs FolkFriend for the index search only). FolkFriend's audio path - feature
+// extraction, its decoders and their parameters, the frames handed to JS - and the two
+// queries the app does not call. Moved here unchanged.
+#[cfg(feature = "full")]
+#[wasm_bindgen]
+impl FolkFriendWASM {
+    /// Tempo search range, crotchets per minute, upper bound exclusive, step 5.
+    /// Default 60 / 240.
+    pub fn set_tempo_range(&mut self, low_bpm: u32, high_bpm: u32) {
+        decode::set_tempo_range(low_bpm, high_bpm);
+    }
+
+    /// Notes weaker than `min_power` or shorter than `min_duration_frames`
+    /// frames are dropped before quantisation. Default 0.10 / 3.
+    pub fn set_note_filter(&mut self, min_power: f32, min_duration_frames: u32) {
+        decode::set_note_filter(min_power, min_duration_frames);
+    }
+
+    /// Tempo selection model: per-note score `intercept - slope * quavers`.
+    /// Default 3.0 / 0.5.
+    pub fn set_tempo_model(&mut self, intercept: f32, slope: f32) {
+        decode::set_tempo_model(intercept, slope);
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) -> bool {
@@ -426,30 +526,6 @@ impl FolkFriendWASM {
         js_sys::Float32Array::from(&flat[..])
     }
 
-    /// Pitch-class mode: recognise a tune whatever the key and the tuning it is played in (on),
-    /// or at the index's own pitch (off, the default). See FolkFriend::set_any_pitch.
-    pub fn set_any_pitch(&mut self, on: bool) {
-        self.ff.set_any_pitch(on);
-    }
-
-    pub fn run_transcription_query(&self, contour_string: &str) -> String {
-        // TODO proper error propagation in JSON back to javascript
-        let result = self.ff.run_transcription_query(&contour_string.to_string());
-        if let Ok(mut query_result) = result {
-            // Pass back fewer results to the App than the backend is
-            //  configured to provide. Users don't have time to scroll
-            //  through a hundred results, even if we do want this sort
-            //  of granularity when assessing dataset performance.
-            query_result.truncate(20);
-            return json!(query_result).to_string();
-        } else {
-            return json!({
-                "error": "Transcription query error".to_string()
-            })
-            .to_string();
-        }
-    }
-
     // Debug/experimental instrumentation (2026-08-18) — identical query to
     // `run_transcription_query` above (same `QueryEngine::run_contour_query`
     // call, already computes/sorts up to `num_output`=100 scored settings
@@ -475,35 +551,6 @@ impl FolkFriendWASM {
         } else {
             json!({
                 "error": "Name query error".to_string()
-            })
-            .to_string()
-        }
-    }
-    pub fn contour_to_abc(&self, contour_string: &str) -> String {
-        self.ff.contour_to_abc(&contour_string.to_string())
-    }
-
-    pub fn settings_from_tune_id(&self, tune_id: index::schema::TuneID) -> String {
-        // TODO proper error propagation in JSON back to javascript
-        let result = self.ff.settings_from_tune_id(tune_id);
-        if let Ok(settings) = result {
-            return json!(settings).to_string();
-        } else {
-            json!({
-                "error": "Setting ID query error".to_string()
-            })
-            .to_string()
-        }
-    }
-
-    pub fn aliases_from_tune_id(&self, tune_id: index::schema::TuneID) -> String {
-        // TODO proper error propagation in JSON back to javascript
-        let result = self.ff.aliases_from_tune_id(tune_id);
-        if let Ok(aliases) = result {
-            return json!(aliases).to_string();
-        } else {
-            json!({
-                "error": "Aliases from tune ID query error".to_string()
             })
             .to_string()
         }

@@ -28,6 +28,18 @@ pub fn contour_string_to_contour(contour_string: &ContourString) -> Contour {
     }).collect()
 }
 
+/// A contour folded onto the 12 pitch classes: note n becomes the n-th symbol modulo 12,
+/// so every C is 'a', every C# 'b', … every B 'l'. (Was feature::pitch_class's until
+/// 2026-12-08, unchanged: the query engine folds the index with it, and the slim build has
+/// no feature module.)
+pub fn fold_contour_string(contour: &str) -> String {
+    contour
+        .chars()
+        .filter_map(|c| ff_config::CONTOUR_TO_QUERY_CHAR.iter().position(|&q| q == c))
+        .map(|i| ff_config::CONTOUR_TO_QUERY_CHAR[i % 12])
+        .collect()
+}
+
 // #[cfg(test)]
 // mod tests {
 //     use super::*;
